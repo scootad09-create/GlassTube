@@ -13,12 +13,11 @@
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
   <link rel="shortcut icon" href="favicon.ico">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css">
+  <script>document.write('<link rel="stylesheet" href="styles.css?v=' + Date.now() + '">');</script>
 </head>
 <body>
   <main id="app" aria-live="polite"></main>
   <div id="toast" role="status"></div>
-  <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script>(function () { var v = Date.now(); document.write('<script src="config.js?v=' + v + '"><\/script><script src="app.js?v=' + v + '"><\/script>'); })();</script>
 </body>
 </html>
