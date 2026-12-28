@@ -692,14 +692,19 @@
     return '<header class="topbar sub"><button class="backbtn" data-r="0" data-c="0" data-act="back" aria-label="Back">' + I.back + "</button>" +
       (extra || "") + '<h1 class="ttl">' + esc(title || "") + "</h1></header>";
   }
-  function videoCard(s, v, r, c) {
-    var i = reg(s, { kind: "video", v: v }), p = progressOf(v), w = p > 0.92;
-    return '<div class="card v' + (w ? " watched" : "") + '" tabindex="-1" data-r="' + r + '" data-c="' + c + '" data-i="' + i + '" data-act="item">' +
-      '<div class="th"><img src="' + esc(v.thumb) + '" alt="" loading="lazy">' +
+  function videoCard(s, v, r, c, big) {
+    var i = reg(s, { kind: "video", v: v }), p = progressOf(v), w = p > 0.92, av = avatars[v.chId];
+    var meta = [v.views != null ? fmtNum(v.views) + " views" : "", v.live ? "Live now" : ago(v.at)].filter(Boolean);
+    var img = big
+      ? '<img src="' + esc(v.hero || v.thumb) + '" data-fb="' + esc(v.thumb) + '" onload="if(this.naturalWidth<=120&&this.src!==this.dataset.fb)this.src=this.dataset.fb" onerror="if(this.src!==this.dataset.fb)this.src=this.dataset.fb" alt="" loading="lazy">'
+      : '<img src="' + esc(v.thumb) + '" alt="" loading="lazy">';
+    return '<div class="card v' + (big ? " big" : "") + (w ? " watched" : "") + '" tabindex="-1" data-r="' + r + '" data-c="' + c + '" data-i="' + i + '" data-act="item">' +
+      '<div class="th">' + img +
       (v.live ? '<b class="badge live">LIVE</b>' : v.upcoming ? '<b class="badge">SOON</b>' : v.duration ? '<b class="badge">' + fmtTime(v.duration) + "</b>" : "") +
       (p > 0.01 ? '<i class="prog"><i style="width:' + (p * 100).toFixed(1) + '%"></i></i>' : "") + "</div>" +
-      '<div class="cap">' + (avatars[v.chId] ? '<img class="av" src="' + esc(avatars[v.chId]) + '" alt="">' : "") + '<div class="ct"><b>' + esc(v.title) + "</b><small>" + esc(v.ch) + "</small><small>" +
-      [v.views != null ? fmtNum(v.views) + " views" : "", v.live ? "Live now" : ago(v.at)].filter(Boolean).join(" \u2022 ") + "</small></div></div></div>";
+      '<div class="cap">' + (av ? '<img class="av" src="' + esc(av) + '" alt="">' : "") + '<div class="ct"><b>' + esc(v.title) + "</b>" +
+      (big ? "<small>" + [esc(v.ch)].concat(meta).join(" \u2022 ") + "</small>" : "<small>" + esc(v.ch) + "</small><small>" + meta.join(" \u2022 ") + "</small>") +
+      "</div></div></div>";
   }
   function chanCard(s, c, r, col) {
     var i = reg(s, { kind: "channel", c: c });
@@ -775,6 +780,18 @@
   function browseHTML(s, top, shelves, empty) {
     var body = shelves && shelves.some(function (x) { return x.items && x.items.length; }) ? shelvesHTML(s, shelves, 1) : stateMsg(s, empty);
     return '<div class="scr browse">' + heroHTML() + top + '<div class="shelves-vp"><div class="vscroll">' + body + "</div></div></div>";
+  }
+
+  /* Vertical feed: one big card per row, scrolled top to bottom. parts: {title, videos} or {shelf} */
+  function feedHTML(s, top, parts, empty) {
+    var r = 1, body = "";
+    parts.forEach(function (pt) {
+      if (pt.shelf) { if (pt.shelf.items && pt.shelf.items.length) body += shelvesHTML(s, [pt.shelf], r++); return; }
+      (pt.videos || []).forEach(function (v, n) {
+        body += '<div class="fitem" data-rowbox>' + (n === 0 && pt.title ? '<h3 class="fhead">' + esc(pt.title) + "</h3>" : "") + videoCard(s, v, r++, 0, true) + "</div>";
+      });
+    });
+    return '<div class="scr feed">' + top + '<div class="feed-vp"><div class="vscroll" data-pad="12">' + (body || stateMsg(s, empty)) + "</div></div></div>";
   }
 
   function continueWatching() {
@@ -866,15 +883,18 @@
         var seen = {}, recent = (s.feed || []).filter(function (v) { return Date.now() - v.at < 3 * 86400000; });
         recent.forEach(function (v) { if (!seen[v.chId]) { seen[v.chId] = 1; var c = s.subsList.filter(function (x) { return x.id === v.chId; })[0]; if (c) fresh.push(c); } });
       }
-      var shelves = [
-        { title: "Continue watching", kind: "video", items: continueWatching() },
-        { title: mode === "user" || mode === "demo" ? "New from subscriptions" : "", kind: "video", items: mode === "guest" ? [] : feed.slice(0, 20) },
-        { title: "Channels with new videos", kind: "channel", items: fresh.slice(0, 20) },
-        { title: "Trending", kind: "video", items: filterShorts(s.trend || []) },
-        { title: "Liked videos", kind: "video", items: s.liked || [] },
-        { title: "Your playlists", kind: "playlist", items: s.pls || [] }
-      ];
-      return browseHTML(s, topbar(s), shelves, "Nothing to show yet");
+      var cw = continueWatching().slice(0, 3), subsV = mode === "guest" ? [] : feed.slice(0, 24), tr = filterShorts(s.trend || []);
+      var mix = [], seen = {}, a = 0, b = 0;
+      cw.forEach(function (v) { seen[v.id] = 1; });
+      function add(v) { if (v && !seen[v.id]) { seen[v.id] = 1; mix.push(v); } }
+      while (a < subsV.length || b < tr.length) { add(subsV[a++]); add(subsV[a++]); add(tr[b++]); }
+      return feedHTML(s, topbar(s), [
+        { title: "Continue watching", videos: cw },
+        { title: cw.length ? "New and trending" : "", videos: mix.slice(0, 40) },
+        { shelf: { title: "Channels with new videos", kind: "channel", items: fresh.slice(0, 20) } },
+        { shelf: { title: "Liked videos", kind: "video", items: s.liked || [] } },
+        { shelf: { title: "Your playlists", kind: "playlist", items: s.pls || [] } }
+      ], "Nothing to show yet");
     },
     defaultFocus: browseDefault, onFocus: browseFocus,
     act: function (s, a) { if (a === "retry") { pruneCache(); s.started = false; s.nav = null; render(); } }
@@ -883,13 +903,13 @@
   S.subs = {
     init: function (s) { load(s, "feed", Data.feed); },
     html: function (s) {
-      if (mode === "guest") return browseHTML(s, topbar(s), [], "Sign in to see your subscriptions");
+      if (mode === "guest") return feedHTML(s, topbar(s), [], "Sign in to see your subscriptions");
       var vs = filterShorts(s.feed || []);
       if (settings.hideWatched) vs = vs.filter(function (v) { return progressOf(v) < 0.92; });
       var groups = {};
       vs.forEach(function (v) { var b = dayBucket(v.at); (groups[b] = groups[b] || []).push(v); });
-      var shelves = ["Today", "Yesterday", "This week", "Earlier"].map(function (b) { return { title: b, kind: "video", items: groups[b] || [] }; });
-      return browseHTML(s, topbar(s), shelves, "No new videos");
+      var parts = ["Today", "Yesterday", "This week", "Earlier"].map(function (b) { return { title: b, videos: groups[b] || [] }; });
+      return feedHTML(s, topbar(s), parts, "No new videos");
     },
     defaultFocus: browseDefault, onFocus: browseFocus,
     act: function (s, a) { if (a === "retry") { pruneCache(); s.started = false; s.nav = null; render(); } }
@@ -939,9 +959,7 @@
   S.playlist = {
     init: function (s) { load(s, "vids", function () { return Data.playlist(s.params.p.id); }); },
     html: function (s) {
-      var vs = s.vids || [], shelves = [];
-      for (var i = 0; i < vs.length; i += 12) shelves.push({ title: i === 0 ? "Videos" : "Videos " + (i + 1) + "–" + Math.min(vs.length, i + 12), kind: "video", items: vs.slice(i, i + 12) });
-      return browseHTML(s, topbar(s, s.params.p.title), shelves, "This playlist is empty");
+      return feedHTML(s, topbar(s, s.params.p.title), [{ videos: s.vids || [] }], "This playlist is empty");
     },
     defaultFocus: browseDefault, onFocus: browseFocus,
     act: function (s, a) { if (a === "retry") { s.started = false; render(); } }
@@ -978,9 +996,9 @@
     init: function (s) { load(s, "res", function () { return Data.search(s.params.q); }); },
     html: function (s) {
       var r = s.res || {};
-      return browseHTML(s, topbar(s, "“" + s.params.q + "”"), [
-        { title: "Videos", kind: "video", items: filterShorts(r.videos || []) },
-        { title: "Channels", kind: "channel", items: r.channels || [] }
+      return feedHTML(s, topbar(s, "“" + s.params.q + "”"), [
+        { shelf: { title: "Channels", kind: "channel", items: r.channels || [] } },
+        { videos: filterShorts(r.videos || []) }
       ], "No results");
     },
     defaultFocus: browseDefault, onFocus: browseFocus,
