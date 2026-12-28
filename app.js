@@ -275,6 +275,7 @@
     chan: '<svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="8" r="2.6"/><path d="M17.5 13.6c2.2.3 3.6 1.9 4 4.4"/></svg>',
     search: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>',
     gear: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>',
+    shorts: '<svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path class="f" d="M10.5 9v6l4.5-3z"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path class="f" d="M8 5.5v13l10.5-6.5z"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><path class="f" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg>',
@@ -472,6 +473,20 @@
             Data.playlists(id).catch(function () { return []; })
           ]).then(function (r) { return { info: info, videos: r[0], playlists: r[1] }; });
         });
+      });
+    },
+    shorts: function () {
+      if (mode === "demo") return Promise.resolve(DEMO.videos);
+      var mine = mode === "user" ? Data.feed().catch(function () { return []; }) : Promise.resolve([]);
+      var found = cached("shorts." + settings.region, 60, function () {
+        return yt("search", { part: "snippet", q: "#shorts", type: "video", videoDuration: "short", regionCode: settings.region, maxResults: 50 }).then(function (j) {
+          return videosByIds((j.items || []).map(function (x) { return x.id && x.id.videoId; }).filter(Boolean));
+        });
+      }).catch(function () { return []; });
+      return Promise.all([mine, found]).then(function (r) {
+        var seen = {}, out = [];
+        r[0].concat(r[1]).forEach(function (v) { if (v && isShort(v) && !v.upcoming && !seen[v.id]) { seen[v.id] = 1; out.push(v); } });
+        return out;
       });
     },
     search: function (q) {
@@ -681,7 +696,7 @@
   }
 
   /* ---------------- shared UI pieces ---------------- */
-  var TABS = [["home", "Home", I.home], ["subs", "Subscriptions", I.subs], ["channels", "Channels", I.chan], ["search", "Search", I.search], ["settings", "Settings", I.gear]];
+  var TABS = [["home", "Home", I.home], ["shorts", "Shorts", I.shorts], ["subs", "Subscriptions", I.subs], ["channels", "Channels", I.chan], ["search", "Search", I.search], ["settings", "Settings", I.gear]];
   function topbar(s, title, extra) {
     var isRoot = stack.length === 1 && TABS.some(function (t) { return t[0] === s.type; });
     if (isRoot) {
@@ -1161,6 +1176,101 @@
       clearInterval(s.tick); clearTimeout(s.hide);
       if (s.yt && s.yt.getCurrentTime) { s.t = s.yt.getCurrentTime(); s.d = s.yt.getDuration(); S.player.save(s, s.d && s.t >= s.d - 2); }
       try { s.yt && s.yt.destroy(); } catch (e) {}
+      s.yt = null;
+    }
+  };
+
+  /* Shorts: one full-screen video at a time; swipe down for the next, up for the previous */
+  S.shorts = {
+    init: function (s) { s.i = 0; load(s, "list", Data.shorts); },
+    html: function (s) {
+      if (!s.list || !s.list.length) return '<div class="scr feed">' + topbar(s) + '<div class="feed-vp"><div class="vscroll">' + stateMsg(s, "No Shorts found right now") + "</div></div></div>";
+      return '<div class="scr shorts"><div class="svid"><img class="sposter" alt=""><div id="ytp"></div><div class="pshield"></div><div class="pspin"><i class="pulse"></i></div></div>' +
+        '<div class="sinfo"><div class="st"></div><div class="sc"></div></div><div class="scount"></div><i class="sprog"><i></i></i>' +
+        '<button class="sfocus" data-r="0" data-c="0" data-act="toggle" aria-label="Play or pause"></button><div class="pflash"></div></div>';
+    },
+    defaultFocus: function (s, rows) { return [s.list && s.list.length ? 0 : Math.min(1, rows.length - 1), 0]; },
+    mount: function (s, el) {
+      S.shorts.unmount(s);
+      s.el = el;
+      if (!s.list || !s.list.length) return;
+      S.shorts.show(s);
+      if (!s.hinted) { s.hinted = true; toast("Swipe down for the next video"); }
+      loadYT().then(function () {
+        if (top() !== s || s.el !== el) return;
+        s.yt = new YT.Player("ytp", {
+          width: 338, height: 600, videoId: s.list[s.i].id,
+          playerVars: { autoplay: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, playsinline: 1, iv_load_policy: 3, modestbranding: 1 },
+          events: {
+            onReady: function (e) {
+              var f = el.querySelector("iframe"); if (f) { f.setAttribute("tabindex", "-1"); f.setAttribute("aria-hidden", "true"); }
+              e.target.playVideo(); Nav.focus(true);
+              s.tick = setInterval(function () { S.shorts.tick(s); }, 250);
+            },
+            onStateChange: function (e) {
+              s.playing = e.data === YT.PlayerState.PLAYING;
+              el.classList.toggle("buffering", e.data === YT.PlayerState.BUFFERING);
+              if (s.playing) { el.classList.add("started"); s.errs = 0; }
+              if (e.data === YT.PlayerState.ENDED) { e.target.seekTo(0, true); e.target.playVideo(); }
+              Nav.focus(true);
+            },
+            onError: function () {
+              s.errs = (s.errs || 0) + 1;
+              if (s.errs > 5 || s.i + (s.dir || 1) < 0 || s.i + (s.dir || 1) >= s.list.length) { toast("This video can't play here"); return; }
+              S.shorts.go(s, s.dir || 1);
+            }
+          }
+        });
+      }, function (e) { el.querySelector(".svid").insertAdjacentHTML("beforeend", '<div class="perr">' + esc(e.message) + "</div>"); });
+    },
+    show: function (s) {
+      var v = s.list[s.i], el = s.el;
+      el.classList.remove("started");
+      el.querySelector(".sposter").src = v.thumb;
+      el.querySelector(".st").textContent = v.title;
+      el.querySelector(".sc").textContent = [v.ch, v.views != null ? fmtNum(v.views) + " views" : ""].filter(Boolean).join(" \u2022 ");
+      el.querySelector(".scount").textContent = (s.i + 1) + " / " + s.list.length;
+      el.querySelector(".sprog i").style.width = "0";
+    },
+    go: function (s, dir) {
+      var n = s.i + dir;
+      if (n < 0 || n >= s.list.length) { toast(n < 0 ? "This is the first video" : "You've reached the end"); return; }
+      s.i = n; s.dir = dir;
+      var box = s.el.querySelector(".svid");
+      clearTimeout(s.sw);
+      try { if (s.yt && s.yt.pauseVideo) s.yt.pauseVideo(); } catch (e) {}
+      box.style.transition = "transform .18s ease-in, opacity .18s"; box.style.transform = "translateY(" + (dir > 0 ? -60 : 60) + "%)"; box.style.opacity = "0";
+      s.sw = setTimeout(function () {
+        if (top() !== s) return;
+        S.shorts.show(s);
+        try { if (s.yt && s.yt.loadVideoById) s.yt.loadVideoById(s.list[s.i].id); } catch (e) {}
+        box.style.transition = "none"; box.style.transform = "translateY(" + (dir > 0 ? 60 : -60) + "%)";
+        void box.offsetWidth;
+        box.style.transition = "transform .22s cubic-bezier(.2, .8, .2, 1), opacity .22s"; box.style.transform = ""; box.style.opacity = "";
+      }, 180);
+    },
+    tick: function (s) {
+      if (!s.yt || !s.yt.getCurrentTime || !s.el) return;
+      var t = s.yt.getCurrentTime() || 0, d = s.yt.getDuration() || 0, bar = s.el.querySelector(".sprog i");
+      if (d && bar) bar.style.width = clamp(t / d * 100, 0, 100) + "%";
+    },
+    onKey: function (s, k) {
+      if (!s.list || !s.list.length) return false;
+      if (k === "ArrowDown" || k === "ArrowUp") { S.shorts.go(s, k === "ArrowDown" ? 1 : -1); return true; }
+      if (k === "ArrowLeft" || k === "ArrowRight") {
+        if (s.yt && s.yt.getCurrentTime) { s.yt.seekTo(Math.max(0, s.yt.getCurrentTime() + (k === "ArrowLeft" ? -5 : 5)), true); S.player.flash(s, k === "ArrowLeft" ? I.rew : I.fwd); }
+        return true;
+      }
+      return false;
+    },
+    act: function (s, a) {
+      if (a === "retry") { pruneCache(); s.started = false; s.nav = null; render(); return; }
+      if (a !== "toggle" || !s.yt || !s.yt.playVideo) return;
+      if (s.playing) { s.yt.pauseVideo(); S.player.flash(s, I.pause); } else { s.yt.playVideo(); S.player.flash(s, I.play); }
+    },
+    unmount: function (s) {
+      clearInterval(s.tick); clearTimeout(s.sw);
+      try { if (s.yt) s.yt.destroy(); } catch (e) {}
       s.yt = null;
     }
   };
