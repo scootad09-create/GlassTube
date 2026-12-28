@@ -695,9 +695,11 @@
   function videoCard(s, v, r, c) {
     var i = reg(s, { kind: "video", v: v }), p = progressOf(v), w = p > 0.92;
     return '<div class="card v' + (w ? " watched" : "") + '" tabindex="-1" data-r="' + r + '" data-c="' + c + '" data-i="' + i + '" data-act="item">' +
-      '<img src="' + esc(v.thumb) + '" alt="" loading="lazy">' +
+      '<div class="th"><img src="' + esc(v.thumb) + '" alt="" loading="lazy">' +
       (v.live ? '<b class="badge live">LIVE</b>' : v.upcoming ? '<b class="badge">SOON</b>' : v.duration ? '<b class="badge">' + fmtTime(v.duration) + "</b>" : "") +
-      (p > 0.01 ? '<i class="prog"><i style="width:' + (p * 100).toFixed(1) + '%"></i></i>' : "") + "</div>";
+      (p > 0.01 ? '<i class="prog"><i style="width:' + (p * 100).toFixed(1) + '%"></i></i>' : "") + "</div>" +
+      '<div class="cap">' + (avatars[v.chId] ? '<img class="av" src="' + esc(avatars[v.chId]) + '" alt="">' : "") + '<div class="ct"><b>' + esc(v.title) + "</b><small>" + esc(v.ch) + "</small><small>" +
+      [v.views != null ? fmtNum(v.views) + " views" : "", v.live ? "Live now" : ago(v.at)].filter(Boolean).join(" \u2022 ") + "</small></div></div></div>";
   }
   function chanCard(s, c, r, col) {
     var i = reg(s, { kind: "channel", c: c });
