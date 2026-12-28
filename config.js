@@ -18,6 +18,6 @@ window.GT_CONFIG = {
   CLIENT_SECRET: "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",
   API_KEY: "",
 
-  REGION: "GB",          // default Trending region (changeable in Settings)
+  REGION: "US",          // default Trending region (changeable in Settings)
   FEED_CHANNELS: 40      // how many of your most-active subscriptions to build the feed from
 };
