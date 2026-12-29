@@ -477,16 +477,26 @@
     },
     shorts: function () {
       if (mode === "demo") return Promise.resolve(DEMO.videos);
-      var mine = mode === "user" ? Data.feed().catch(function () { return []; }) : Promise.resolve([]);
-      var found = cached("shorts." + settings.region, 60, function () {
-        return yt("search", { part: "snippet", q: "#shorts", type: "video", videoDuration: "short", regionCode: settings.region, maxResults: 50 }).then(function (j) {
-          return videosByIds((j.items || []).map(function (x) { return x.id && x.id.videoId; }).filter(Boolean));
+      if (mode !== "user") return Promise.resolve([]);
+      function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+      // Only channels you subscribe to: a different random handful each time. "UUSH…" is a channel's Shorts-only uploads list.
+      return Data.subs().then(function (subs) {
+        return pool(shuffle(subs.slice()).slice(0, 24), 6, function (c) {
+          return cached("sh." + c.id, 360, function () {
+            return yt("playlistItems", { part: "contentDetails", playlistId: "UUSH" + c.id.slice(2), maxResults: 12 })
+              .then(function (j) { return (j.items || []).map(function (x) { return x.contentDetails.videoId; }); },
+                function (e) { if (/quota/i.test(e.message)) throw e; return []; });
+          });
         });
-      }).catch(function () { return []; });
-      return Promise.all([mine, found]).then(function (r) {
-        var seen = {}, out = [];
-        r[0].concat(r[1]).forEach(function (v) { if (v && isShort(v) && !v.upcoming && !seen[v.id]) { seen[v.id] = 1; out.push(v); } });
-        return out;
+      }).then(function (lists) {
+        var ids = [];
+        lists.filter(Boolean).forEach(function (l) { shuffle(l.slice()).slice(0, 4).forEach(function (id) { ids.push(id); }); });
+        if (ids.length) return videosByIds(shuffle(ids).slice(0, 60));
+        return Data.feed().then(function (vs) { return vs.filter(isShort); }); // fallback: Shorts among recent uploads from subscriptions
+      }).then(function (vs) {
+        var seen = store.get("shortsSeen", []), fresh = [], old = [];
+        shuffle(vs.slice()).forEach(function (v) { if (!v.upcoming && !v.live) (seen.indexOf(v.id) < 0 ? fresh : old).push(v); });
+        return fresh.concat(old); // ones you haven't watched come first
       });
     },
     search: function (q) {
@@ -1184,7 +1194,7 @@
   S.shorts = {
     init: function (s) { s.i = 0; load(s, "list", Data.shorts); },
     html: function (s) {
-      if (!s.list || !s.list.length) return '<div class="scr feed">' + topbar(s) + '<div class="feed-vp"><div class="vscroll">' + stateMsg(s, "No Shorts found right now") + "</div></div></div>";
+      if (!s.list || !s.list.length) return '<div class="scr feed">' + topbar(s) + '<div class="feed-vp"><div class="vscroll">' + stateMsg(s, mode === "guest" ? "Sign in to see Shorts from the channels you follow" : "No Shorts from your subscriptions right now") + "</div></div></div>";
       return '<div class="scr shorts"><div class="svid"><img class="sposter" alt=""><div id="ytp"></div><div class="pshield"></div><div class="pspin"><i class="pulse"></i></div></div>' +
         '<div class="sinfo"><div class="st"></div><div class="sc"></div></div><div class="scount"></div><i class="sprog"><i></i></i>' +
         '<button class="sfocus" data-r="0" data-c="0" data-act="toggle" aria-label="Play or pause"></button><div class="pflash"></div></div>';
@@ -1227,6 +1237,8 @@
       var v = s.list[s.i], el = s.el;
       el.classList.remove("started");
       el.querySelector(".sposter").src = v.thumb;
+      var seen = store.get("shortsSeen", []);
+      if (seen.indexOf(v.id) < 0) { seen.push(v.id); store.set("shortsSeen", seen.slice(-400)); }
       el.querySelector(".st").textContent = v.title;
       el.querySelector(".sc").textContent = [v.ch, v.views != null ? fmtNum(v.views) + " views" : ""].filter(Boolean).join(" \u2022 ");
       el.querySelector(".scount").textContent = (s.i + 1) + " / " + s.list.length;
