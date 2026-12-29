@@ -482,15 +482,16 @@
       // Only channels you subscribe to: a different random handful each time. "UUSH…" is a channel's Shorts-only uploads list.
       return Data.subs().then(function (subs) {
         return pool(shuffle(subs.slice()).slice(0, 24), 6, function (c) {
-          return cached("sh." + c.id, 360, function () {
-            return yt("playlistItems", { part: "contentDetails", playlistId: "UUSH" + c.id.slice(2), maxResults: 12 })
+          return cached("sh2." + c.id, 360, function () {
+            return yt("playlistItems", { part: "contentDetails", playlistId: "UUSH" + c.id.slice(2), maxResults: 50 })
               .then(function (j) { return (j.items || []).map(function (x) { return x.contentDetails.videoId; }); },
                 function (e) { if (/quota/i.test(e.message)) throw e; return []; });
           });
         });
       }).then(function (lists) {
-        var ids = [];
-        lists.filter(Boolean).forEach(function (l) { shuffle(l.slice()).slice(0, 4).forEach(function (id) { ids.push(id); }); });
+        var ids = [], have = lists.filter(function (l) { return l && l.length; });
+        var per = clamp(Math.ceil(60 / (have.length || 1)), 4, 50); // few channels: take more from each
+        have.forEach(function (l) { shuffle(l.slice()).slice(0, per).forEach(function (id) { ids.push(id); }); });
         if (ids.length) return videosByIds(shuffle(ids).slice(0, 60));
         return Data.feed().then(function (vs) { return vs.filter(isShort); }); // fallback: Shorts among recent uploads from subscriptions
       }).then(function (vs) {
