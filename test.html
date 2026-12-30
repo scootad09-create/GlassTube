@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=600, height=600, initial-scale=1.0, user-scalable=no">
+<meta name="mrbd-web-app-capable" content="yes">
+<title>Glasses test</title>
+<style>
+  html, body { margin: 0; width: 600px; height: 600px; overflow: hidden; background: #000; color: #fff; font-family: Roboto, Arial, sans-serif; }
+  h1 { margin: 18px 24px 6px; font-size: 26px; }
+  #code { margin: 0 24px 10px; font-size: 44px; font-weight: 800; letter-spacing: 2px; color: #ffd400; }
+  .row { display: flex; justify-content: space-between; margin: 0 24px; padding: 5px 0; font-size: 20px; border-bottom: 1px solid #333; }
+  .row b.y { color: #5dff8f; } .row b.n { color: #ff6b6b; } .row b.w { color: #aaa; }
+  h2 { margin: 12px 24px 4px; font-size: 18px; color: #aaa; font-weight: 600; }
+  #keys { margin: 0 24px; font-size: 20px; color: #ffd400; min-height: 26px; }
+  #log { margin: 4px 24px 0; font-size: 18px; line-height: 1.35; height: 150px; overflow: hidden; }
+  video { position: absolute; right: 24px; top: 18px; width: 96px; height: 96px; border-radius: 8px; background: #111; }
+  button { position: absolute; left: 0; top: 0; width: 600px; height: 600px; opacity: 0; }
+</style>
+</head>
+<body>
+<video id="v" muted playsinline autoplay></video>
+<h1>Glasses test</h1>
+<div id="code">…</div>
+<div class="row"><span>Live video (WebRTC)</span><b id="r" class="w">checking</b></div>
+<div class="row"><span>Video frames arriving</span><b id="f" class="w">checking</b></div>
+<div class="row"><span>Tilt sensor</span><b id="t" class="w">pinch to check</b></div>
+<div class="row"><span>Controller support</span><b id="g" class="w">checking</b></div>
+<h2>Gestures seen (try every swipe and every pinch, and try holding one)</h2>
+<div id="keys">none yet</div>
+<div id="log"></div>
+<button id="b" autofocus aria-label="test"></button>
+<script>
+(function () {
+  var S = { R: 0, V: 0, T: 0, G: 0, H: 0 }, seen = [], lines = [], down = {};
+  function $(id) { return document.getElementById(id); }
+  function set(id, ok, text) { var e = $(id); e.className = ok ? "y" : "n"; e.textContent = text || (ok ? "YES" : "NO"); }
+  function code() { $("code").textContent = "R" + S.R + " V" + S.V + " T" + S.T + " G" + S.G + " H" + S.H; }
+  function log(t) { lines.unshift(t); lines = lines.slice(0, 6); $("log").innerHTML = lines.map(function (l) { return "<div>" + l.replace(/</g, "&lt;") + "</div>"; }).join(""); }
+  function note(name) { if (seen.indexOf(name) < 0) { seen.push(name); $("keys").textContent = seen.join("  "); } }
+  code();
+
+  // gestures
+  window.addEventListener("keydown", function (e) {
+    var k = e.key === " " ? "Space" : e.key;
+    if (!e.repeat) { down[e.code || k] = Date.now(); note(k); log("press " + k + (e.code && e.code !== k ? " (" + e.code + ")" : "")); }
+    else if (!S.H) { S.H = 1; code(); log("hold repeats: yes"); }
+    if (k.indexOf("Arrow") === 0 || k === "Enter" || k === "Space") e.preventDefault();
+  }, true);
+  window.addEventListener("keyup", function (e) {
+    var k = e.key === " " ? "Space" : e.key, t = down[e.code || k];
+    if (t) { var ms = Date.now() - t; log("release " + k + " after " + ms + " ms"); if (ms > 400 && !S.H) { S.H = 1; code(); } }
+  }, true);
+  ["click", "dblclick", "contextmenu", "pointerdown", "touchstart", "wheel"].forEach(function (n) {
+    window.addEventListener(n, function (e) { note(n); if (n !== "pointerdown") log(n); if (n === "contextmenu") e.preventDefault(); if (n === "click") tilt(); }, { passive: false, capture: true });
+  });
+  window.addEventListener("blur", function () { setTimeout(function () { window.focus(); $("b").focus(); }, 0); });
+
+  // tilt sensor
+  var tiltAsked = false;
+  function tilt() {
+    if (tiltAsked) return; tiltAsked = true;
+    if (!window.DeviceOrientationEvent) { set("t", false, "NO"); return; }
+    function listen() {
+      var got = false;
+      window.addEventListener("deviceorientation", function (e) {
+        if (e.gamma == null && e.beta == null) return;
+        if (!got) { got = true; S.T = 1; code(); }
+        set("t", true, "YES  tilt " + Math.round(e.gamma || 0) + "°");
+      });
+      setTimeout(function () { if (!got) set("t", false, "no data"); }, 3000);
+    }
+    if (typeof DeviceOrientationEvent.requestPermission === "function") DeviceOrientationEvent.requestPermission().then(function (r) { if (r === "granted") listen(); else set("t", false, "denied"); }, function () { set("t", false, "blocked"); });
+    else listen();
+  }
+
+  // controller
+  S.G = navigator.getGamepads ? 1 : 0; set("g", !!S.G, S.G ? "API present" : "NO"); code();
+  window.addEventListener("gamepadconnected", function (e) { S.G = 2; code(); set("g", true, "CONNECTED"); log("controller: " + e.gamepad.id.slice(0, 30)); });
+
+  // live video: draw a moving picture, send it through a real WebRTC connection, and count frames that come out
+  try {
+    if (!window.RTCPeerConnection) throw new Error("none");
+    S.R = 1; set("r", true); code();
+    var c = document.createElement("canvas"); c.width = 320; c.height = 320;
+    var x = c.getContext("2d"), n = 0;
+    setInterval(function () { n++; x.fillStyle = "#102040"; x.fillRect(0, 0, 320, 320); x.fillStyle = "#ffd400"; x.fillRect((n * 7) % 320, 120, 60, 80); x.fillStyle = "#fff"; x.font = "40px Arial"; x.fillText(n, 20, 60); }, 33);
+    var a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    a.onicecandidate = function (e) { if (e.candidate) b.addIceCandidate(e.candidate); };
+    b.onicecandidate = function (e) { if (e.candidate) a.addIceCandidate(e.candidate); };
+    b.ontrack = function (e) { $("v").srcObject = e.streams[0] || new MediaStream([e.track]); $("v").play().catch(function () {}); };
+    c.captureStream(30).getTracks().forEach(function (t) { a.addTrack(t); });
+    a.createOffer().then(function (o) { return a.setLocalDescription(o); }).then(function () { return b.setRemoteDescription(a.localDescription); })
+      .then(function () { return b.createAnswer(); }).then(function (o) { return b.setLocalDescription(o); }).then(function () { return a.setRemoteDescription(b.localDescription); })
+      .catch(function (e) { set("f", false, "failed"); log("video: " + e.message); });
+    var last = 0, lastT = 0;
+    setInterval(function () {
+      var v = $("v"), q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : (v.webkitDecodedFrameCount || 0), now = Date.now();
+      if (lastT && q > last) { var fps = Math.round((q - last) * 1000 / (now - lastT)); S.V = fps >= 20 ? 2 : 1; code(); set("f", true, "YES  " + fps + " per sec"); }
+      else if (lastT && now - start > 6000 && !S.V) set("f", false, "NO");
+      last = q; lastT = now;
+    }, 1000);
+    var start = Date.now();
+  } catch (e) { set("r", false); set("f", false, "NO"); }
+})();
+</script>
+</body>
+</html>
